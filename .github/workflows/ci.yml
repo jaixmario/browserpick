@@ -37,17 +37,26 @@ jobs:
         shell: pwsh
         run: |
           cargo fmt --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo fmt --manifest-path installer/Cargo.toml --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Run Clippy
+      - name: Lint root crate with Clippy
         shell: pwsh
         run: |
           cargo clippy --all-targets -- -D warnings
-          cargo clippy --manifest-path installer/Cargo.toml --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run tests & build release binaries
         shell: pwsh
         run: .\build-installer.ps1
+
+      - name: Lint installer crate with Clippy
+        shell: pwsh
+        run: |
+          # Runs after build-installer.ps1 because installer/build.rs embeds target/release/browserpick.exe.
+          cargo clippy --manifest-path installer/Cargo.toml --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

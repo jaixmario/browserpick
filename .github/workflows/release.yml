@@ -40,17 +40,26 @@ jobs:
             .
             installer
 
-      - name: Verify formatting & Clippy
+      - name: Check formatting & lint root crate
         shell: pwsh
         run: |
           cargo fmt --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo fmt --manifest-path installer/Cargo.toml --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --all-targets -- -D warnings
-          cargo clippy --manifest-path installer/Cargo.toml --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run tests & build release binaries
         shell: pwsh
         run: .\build-installer.ps1
+
+      - name: Lint installer crate with Clippy
+        shell: pwsh
+        run: |
+          # Runs after build-installer.ps1 because installer/build.rs embeds target/release/browserpick.exe.
+          cargo clippy --manifest-path installer/Cargo.toml --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Generate SHA256 checksums
         shell: pwsh
@@ -88,8 +97,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
+          $PSNativeCommandUseErrorActionPreference = $false
           gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
+          $exists = ($LASTEXITCODE -eq 0)
+          if ($exists) {
             gh release upload $tag dist/browserpick-setup.exe dist/browserpick.exe dist/SHA256SUMS.txt --clobber
           } else {
             gh release create $tag `
@@ -100,3 +111,4 @@ jobs:
               --title "BrowserPick $tag" `
               --generate-notes
           }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
