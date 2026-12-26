@@ -185,7 +185,7 @@ impl SetupController {
                 <Grid x:Name="TitleBarRegion" Grid.Row="0" Background="Transparent">
                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE896;" FontSize="15" Foreground="{{ThemeResource AccentTextFillColorPrimaryBrush}}" />
-                        <TextBlock Text="BrowserPick Setup  (v0.1.2)" Style="{{ThemeResource BodyStrongTextBlockStyle}}" VerticalAlignment="Center" />
+                        <TextBlock Text="BrowserPick Setup  (v0.1.3)" Style="{{ThemeResource BodyStrongTextBlockStyle}}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Grid>
 
@@ -564,7 +564,7 @@ impl SetupController {
                 <Grid x:Name="TitleBarRegion" Grid.Row="0" Background="Transparent">
                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE896;" FontSize="15" Foreground="{{ThemeResource AccentTextFillColorPrimaryBrush}}" />
-                        <TextBlock Text="BrowserPick Setup  (v0.1.2)" Style="{{ThemeResource BodyStrongTextBlockStyle}}" VerticalAlignment="Center" />
+                        <TextBlock Text="BrowserPick Setup  (v0.1.3)" Style="{{ThemeResource BodyStrongTextBlockStyle}}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Grid>
 

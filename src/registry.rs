@@ -11,8 +11,10 @@ use windows_sys::Win32::System::Registry::{
     RegQueryValueExW, RegSetValueExW,
 };
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_Programs, FOLDERID_PublicDesktop,
-    SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath, ShellExecuteW,
+    ASSOCF_IS_PROTOCOL, ASSOCF_NOTRUNCATE, ASSOCSTR, ASSOCSTR_EXECUTABLE, ASSOCSTR_PROGID,
+    AssocQueryStringW, FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_Programs,
+    FOLDERID_PublicDesktop, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath,
+    ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows_sys::core::GUID;
@@ -543,6 +545,64 @@ pub fn split_command_args(cmd: &str) -> Vec<String> {
     args
 }
 
+fn assoc_query_protocol(proto: &str, kind: ASSOCSTR) -> Option<String> {
+    let w_proto = to_wide_null(proto);
+    let mut len = 512u32;
+    let mut buf = vec![0u16; len as usize];
+    let hr = unsafe {
+        AssocQueryStringW(
+            ASSOCF_IS_PROTOCOL | ASSOCF_NOTRUNCATE,
+            kind,
+            w_proto.as_ptr(),
+            std::ptr::null(),
+            buf.as_mut_ptr(),
+            &mut len,
+        )
+    };
+    if hr == 0 && len > 0 {
+        let s = from_wide_slice(&buf[..(len as usize).min(buf.len())]);
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+fn query_protocol_prog_id(proto: &str) -> Option<String> {
+    // 1. Windows 11 24H2+ UserChoiceLatest (used by modern Default Apps / UCPD)
+    let latest_prog = format!(
+        "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\{proto}\\UserChoiceLatest\\ProgId"
+    );
+    if let Some(id) = read_string(HKEY_CURRENT_USER, &latest_prog, Some("ProgId"), KEY_READ)
+        .or_else(|| read_string(HKEY_CURRENT_USER, &latest_prog, None, KEY_READ))
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(id);
+    }
+
+    let latest_root = format!(
+        "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\{proto}\\UserChoiceLatest"
+    );
+    if let Some(id) = read_string(HKEY_CURRENT_USER, &latest_root, Some("ProgId"), KEY_READ)
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(id);
+    }
+
+    // 2. Authoritative Shell association resolution (handles UserChoiceLatest & merged views)
+    if let Some(id) = assoc_query_protocol(proto, ASSOCSTR_PROGID) {
+        return Some(id);
+    }
+
+    // 3. Legacy UserChoice fallback
+    let legacy = format!(
+        "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\{proto}\\UserChoice"
+    );
+    read_string(HKEY_CURRENT_USER, &legacy, Some("ProgId"), KEY_READ)
+        .filter(|s| !s.trim().is_empty())
+}
+
 pub fn get_registration_status(current_exe: &Path) -> RegistrationStatus {
     let reg_cap = read_string(
         HKEY_CURRENT_USER,
@@ -568,21 +628,24 @@ pub fn get_registration_status(current_exe: &Path) -> RegistrationStatus {
         })
         .unwrap_or(false);
 
-    let http_prog_id = read_string(
-        HKEY_CURRENT_USER,
-        "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice",
-        Some("ProgId"),
-        KEY_READ,
-    );
-    let https_prog_id = read_string(
-        HKEY_CURRENT_USER,
-        "Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice",
-        Some("ProgId"),
-        KEY_READ,
-    );
+    let http_prog_id = query_protocol_prog_id("http");
+    let https_prog_id = query_protocol_prog_id("https");
 
-    let is_default_http = http_prog_id.as_deref() == Some(PROG_ID);
-    let is_default_https = https_prog_id.as_deref() == Some(PROG_ID);
+    let reg_exe_clean = registered_exe
+        .as_deref()
+        .map(|r| r.strip_prefix(r"\\?\").unwrap_or(r).to_ascii_lowercase());
+    let matches_exe = |proto: &str| -> bool {
+        assoc_query_protocol(proto, ASSOCSTR_EXECUTABLE).is_some_and(|exe| {
+            let exe_lc = exe
+                .strip_prefix(r"\\?\")
+                .unwrap_or(&exe)
+                .to_ascii_lowercase();
+            exe_lc == current_clean || reg_exe_clean.as_deref() == Some(exe_lc.as_str())
+        })
+    };
+
+    let is_default_http = http_prog_id.as_deref() == Some(PROG_ID) || matches_exe("http");
+    let is_default_https = https_prog_id.as_deref() == Some(PROG_ID) || matches_exe("https");
 
     RegistrationStatus {
         is_registered,
@@ -688,5 +751,6 @@ mod tests {
     fn registration_status_flags_consistent() {
         let exe = Path::new(r"C:\Tools\browserpick.exe");
         let _status = get_registration_status(exe);
+        assert!(query_protocol_prog_id("https").is_some());
     }
 }

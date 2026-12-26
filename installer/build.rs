@@ -5,7 +5,7 @@ use std::path::PathBuf;
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity
-    version="0.1.2.0"
+    version="0.1.3.0"
     processorArchitecture="*"
     name="BrowserPick.Setup"
     type="win32"
