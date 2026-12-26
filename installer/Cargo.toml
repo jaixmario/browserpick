@@ -1,0 +1,61 @@
+[package]
+name = "browserpick-setup"
+version = "0.1.0"
+edition = "2024"
+authors = ["jaideep <jaixmario@users.noreply.github.com>"]
+license = "MIT"
+description = "Native WinUI 3 installer for BrowserPick"
+repository = "https://github.com/jaixmario/browserpick"
+
+[workspace]
+
+[dependencies]
+slim-detours-sys = "0.4"
+windows-collections = "0.100"
+windows-core = "0.100"
+winui3 = { package = "winio-winui3", version = "0.6.2", features = [
+    "UI_Composition_SystemBackdrops",
+    "UI_Dispatching",
+    "UI_Windowing",
+    "UI_Xaml_Controls",
+    "UI_Xaml_Controls_Primitives",
+    "UI_Xaml_Input",
+    "UI_Xaml_Interop",
+    "UI_Xaml_Markup",
+    "UI_Xaml_Media",
+    "UI_Xaml_XamlTypeInfo",
+] }
+windows = { package = "winio-windows-subset", version = "0.2.3", features = [
+    "Foundation",
+    "Graphics",
+    "UI_ViewManagement",
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+winresource = "0.1.34"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
