@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "browserpick-setup"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "slim-detours-sys",
  "windows-collections",

@@ -188,6 +188,11 @@ fn parse_icon_spec(spec: &str, fallback_exe: &Path) -> (PathBuf, i32) {
     }
 }
 
+fn is_file_exclusively_locked(path: &Path) -> bool {
+    let res = OpenOptions::new().read(true).share_mode(0).open(path);
+    matches!(res, Err(ref e) if matches!(e.raw_os_error(), Some(32 | 33)))
+}
+
 fn chromium_user_data_dir(engine: BrowserEngine, exe_path: &Path) -> Option<PathBuf> {
     let local_app_data = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
     let app_data = PathBuf::from(std::env::var_os("APPDATA")?);
@@ -210,6 +215,8 @@ fn chromium_user_data_dir(engine: BrowserEngine, exe_path: &Path) -> Option<Path
                 Some(local_app_data.join(r"Microsoft\Edge Beta\User Data"))
             } else if exe_lc.contains("edge dev") {
                 Some(local_app_data.join(r"Microsoft\Edge Dev\User Data"))
+            } else if exe_lc.contains("edge sxs") || exe_lc.contains("canary") {
+                Some(local_app_data.join(r"Microsoft\Edge SxS\User Data"))
             } else {
                 Some(local_app_data.join(r"Microsoft\Edge\User Data"))
             }
@@ -223,8 +230,113 @@ fn chromium_user_data_dir(engine: BrowserEngine, exe_path: &Path) -> Option<Path
                 Some(app_data.join(r"Opera Software\Opera Stable"))
             }
         }
+        BrowserEngine::ChromiumOther => {
+            if exe_lc.contains("thorium") {
+                Some(local_app_data.join(r"Thorium\User Data"))
+            } else {
+                Some(local_app_data.join(r"Chromium\User Data"))
+            }
+        }
         _ => None,
     }
+}
+
+fn chromium_profile_is_currently_open(profile_dir: &Path) -> Option<SystemTime> {
+    let prefs_path = profile_dir.join("Preferences");
+    if let Ok(prefs_text) = fs::read_to_string(&prefs_path)
+        && let Ok(prefs_json) = serde_json::from_str::<serde_json::Value>(&prefs_text)
+        && prefs_json
+            .get("profile")
+            .and_then(|p| p.get("exit_type"))
+            .and_then(|v| v.as_str())
+            == Some("Normal")
+    {
+        return None;
+    }
+
+    let sessions_dir = profile_dir.join("Sessions");
+    let entries = fs::read_dir(sessions_dir).ok()?;
+    let mut newest_lock: Option<SystemTime> = None;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if !name_str.starts_with("Session_") {
+            continue;
+        }
+        let path = entry.path();
+        if is_file_exclusively_locked(&path) {
+            let mtime = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            if newest_lock.is_none_or(|t| mtime >= t) {
+                newest_lock = Some(mtime);
+            }
+        }
+    }
+    newest_lock
+}
+
+fn detect_active_chromium_profile_in_dir(user_data: &Path) -> Option<String> {
+    let local_state = user_data.join("Local State");
+    let text = fs::read_to_string(local_state).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let profile_obj = json.get("profile")?;
+    let last_used = profile_obj
+        .get("last_used")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let info_cache = profile_obj.get("info_cache")?.as_object()?;
+
+    struct OpenCand {
+        dir_name: String,
+        active_time: f64,
+        lock_mtime: SystemTime,
+    }
+
+    let mut open_profiles: Vec<OpenCand> = Vec::new();
+    for (dir_name, meta) in info_cache {
+        if dir_name.eq_ignore_ascii_case("System Profile")
+            || dir_name.eq_ignore_ascii_case("Guest Profile")
+        {
+            continue;
+        }
+        if let Some(lock_mtime) = chromium_profile_is_currently_open(&user_data.join(dir_name)) {
+            let active_time = meta
+                .get("active_time")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            open_profiles.push(OpenCand {
+                dir_name: dir_name.clone(),
+                active_time,
+                lock_mtime,
+            });
+        }
+    }
+
+    if open_profiles.is_empty() {
+        return None;
+    }
+
+    if let Some(ref lu) = last_used
+        && let Some(found) = open_profiles
+            .iter()
+            .find(|c| c.dir_name.eq_ignore_ascii_case(lu))
+    {
+        return Some(found.dir_name.clone());
+    }
+
+    open_profiles.sort_by(|a, b| {
+        b.active_time
+            .total_cmp(&a.active_time)
+            .then_with(|| b.lock_mtime.cmp(&a.lock_mtime))
+    });
+    Some(open_profiles.into_iter().next()?.dir_name)
+}
+
+fn detect_active_chromium_profile(engine: BrowserEngine, exe_path: &Path) -> Option<String> {
+    let user_data = chromium_user_data_dir(engine, exe_path)?;
+    detect_active_chromium_profile_in_dir(&user_data)
 }
 
 fn detect_chromium_profiles(engine: BrowserEngine, exe_path: &Path) -> Vec<BrowserProfile> {
@@ -390,12 +502,7 @@ fn detect_active_firefox_profile_from_ini(ini_path: &Path) -> Option<String> {
         if !lock_path.exists() {
             continue;
         }
-        let open_res = OpenOptions::new().read(true).share_mode(0).open(&lock_path);
-        let is_locked = matches!(
-            open_res,
-            Err(ref e) if matches!(e.raw_os_error(), Some(32 | 33))
-        );
-        if is_locked {
+        if is_file_exclusively_locked(&lock_path) {
             let mtime = fs::metadata(&lock_path)
                 .and_then(|m| m.modified())
                 .unwrap_or(SystemTime::UNIX_EPOCH);
@@ -812,19 +919,33 @@ pub fn launch_browser(
     target_url: &str,
     private_mode: bool,
 ) -> Result<(), String> {
-    let effective = if browser.profile.is_none()
-        && browser.engine == BrowserEngine::Firefox
-        && let Some(active_name) = detect_active_firefox_profile(&browser.exe_path)
-    {
+    let active_profile = if browser.profile.is_none() {
+        match browser.engine {
+            BrowserEngine::Firefox => detect_active_firefox_profile(&browser.exe_path),
+            BrowserEngine::Chrome
+            | BrowserEngine::Edge
+            | BrowserEngine::Brave
+            | BrowserEngine::Vivaldi
+            | BrowserEngine::ChromiumOther => {
+                detect_active_chromium_profile(browser.engine, &browser.exe_path)
+            }
+            BrowserEngine::Opera
+            | BrowserEngine::Arc
+            | BrowserEngine::InternetExplorer
+            | BrowserEngine::Other => None,
+        }
+    } else {
+        None
+    };
+
+    let effective = active_profile.map(|active_name| {
         let mut b = browser.clone();
         b.profile = Some(BrowserProfile {
             display_name: active_name.clone(),
             arg_value: active_name,
         });
-        Some(b)
-    } else {
-        None
-    };
+        b
+    });
     let target_browser = effective.as_ref().unwrap_or(browser);
     let args = build_launch_args(target_browser, target_url, private_mode);
     Command::new(&target_browser.exe_path)
@@ -974,6 +1095,84 @@ mod tests {
 
         drop(_guard);
         assert_eq!(detect_active_firefox_profile_from_ini(&ini), None);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn detects_active_locked_chromium_profile_and_skips_closed_last_used() {
+        let base = std::env::temp_dir().join(format!("bp_cr_lock_test_{}", std::process::id()));
+        let p2_dir = base.join("Profile 2");
+        let p3_dir = base.join("Profile 3");
+        let _ = fs::create_dir_all(p2_dir.join("Sessions"));
+        let _ = fs::create_dir_all(p3_dir.join("Sessions"));
+
+        // Local State still reports Profile 2 as last_used with higher active_time,
+        // just like Chrome does when Profile 2 was just closed while Profile 3 was minimized.
+        fs::write(
+            base.join("Local State"),
+            r#"{
+              "profile": {
+                "last_used": "Profile 2",
+                "info_cache": {
+                  "Profile 2": { "name": "Two", "active_time": 2000.0 },
+                  "Profile 3": { "name": "Three", "active_time": 1000.0 }
+                }
+              }
+            }"#,
+        )
+        .expect("write local state");
+
+        // Profile 2 closed cleanly (Normal + unlocked session)
+        fs::write(
+            p2_dir.join("Preferences"),
+            r#"{"profile":{"exit_type":"Normal"}}"#,
+        )
+        .expect("write p2 prefs");
+        fs::write(p2_dir.join("Sessions").join("Session_200"), b"x").expect("write p2 sess");
+
+        // Profile 3 is still running (Crashed + locked Session_300)
+        fs::write(
+            p3_dir.join("Preferences"),
+            r#"{"profile":{"exit_type":"Crashed"}}"#,
+        )
+        .expect("write p3 prefs");
+        let p3_guard = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(p3_dir.join("Sessions").join("Session_300"))
+            .expect("lock p3 sess");
+
+        assert_eq!(
+            detect_active_chromium_profile_in_dir(&base),
+            Some("Profile 3".to_string())
+        );
+
+        // If both Profile 2 and Profile 3 are actively running, prefer last_used ("Profile 2")
+        fs::write(
+            p2_dir.join("Preferences"),
+            r#"{"profile":{"exit_type":"Crashed"}}"#,
+        )
+        .expect("write p2 open prefs");
+        let p2_guard = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(p2_dir.join("Sessions").join("Session_200"))
+            .expect("lock p2 sess");
+        assert_eq!(
+            detect_active_chromium_profile_in_dir(&base),
+            Some("Profile 2".to_string())
+        );
+
+        // Once both close (all unlocked), return None so system default takes over
+        drop(p2_guard);
+        drop(p3_guard);
+        assert_eq!(detect_active_chromium_profile_in_dir(&base), None);
         let _ = fs::remove_dir_all(&base);
     }
 }
