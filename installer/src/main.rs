@@ -259,6 +259,9 @@ impl SetupController {
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <Button x:Name="CancelBtn" Grid.Column="0" Content="Cancel" MinWidth="100" />
+                    <HyperlinkButton Grid.Column="1" Content="by jaideep (@jaixmario)"
+                                     NavigateUri="https://github.com/jaixmario/browserpick"
+                                     FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     <Button x:Name="InstallBtn" Grid.Column="2" Style="{{ThemeResource AccentButtonStyle}}" MinWidth="180">
                         <TextBlock x:Name="InstallBtnText" Text="Install BrowserPick" />
                     </Button>
@@ -606,6 +609,9 @@ impl SetupController {
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
+                    <HyperlinkButton Grid.Column="0" Content="github.com/jaixmario/browserpick"
+                                     NavigateUri="https://github.com/jaixmario/browserpick"
+                                     FontSize="12" VerticalAlignment="Center" />
                     <Button x:Name="FinishBtn" Grid.Column="1" Content="Finish" Style="{{ThemeResource AccentButtonStyle}}" MinWidth="150" />
                 </Grid>
             </Grid>

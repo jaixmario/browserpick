@@ -137,6 +137,7 @@ cargo build --release --manifest-path installer\Cargo.toml
 
 ---
 
-## License
+## Author & License
 
-[MIT](LICENSE)
+Created by **jaideep** ([@jaixmario](https://github.com/jaixmario)).
+Licensed under the [MIT License](LICENSE).

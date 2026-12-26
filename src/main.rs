@@ -173,7 +173,7 @@ fn run_app() -> Result<(), String> {
                 let raw = args
                     .get(1)
                     .map(String::as_str)
-                    .unwrap_or("https://example.com");
+                    .unwrap_or("https://github.com/jaixmario/browserpick");
                 let target = normalize_target(raw)
                     .ok_or_else(|| format!("Invalid link or file argument: {raw}"))?;
                 return open_picker_flow(target, true, exe_path);

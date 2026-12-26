@@ -228,8 +228,11 @@ fn main() {
         res.set_manifest(MANIFEST);
         res.set("ProductName", "BrowserPick");
         res.set("FileDescription", "Native Browser Selector Middleware");
-        res.set("CompanyName", "BrowserPick");
-        res.set("LegalCopyright", "BrowserPick");
+        res.set("CompanyName", "jaideep (@jaixmario)");
+        res.set(
+            "LegalCopyright",
+            "Copyright (c) 2026 jaideep (https://github.com/jaixmario)",
+        );
         res.compile().expect("failed to compile Windows resources");
     }
 }

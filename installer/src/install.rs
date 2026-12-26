@@ -472,7 +472,17 @@ fn write_uninstall_entry(install_dir: &Path, exe_path: &Path, size_kb: u32) -> R
     let out = (|| {
         set_reg_sz(hkey, "DisplayName", "BrowserPick")?;
         set_reg_sz(hkey, "DisplayVersion", APP_VERSION)?;
-        set_reg_sz(hkey, "Publisher", "BrowserPick")?;
+        set_reg_sz(hkey, "Publisher", "jaideep (@jaixmario)")?;
+        set_reg_sz(
+            hkey,
+            "URLInfoAbout",
+            "https://github.com/jaixmario/browserpick",
+        )?;
+        set_reg_sz(
+            hkey,
+            "HelpLink",
+            "https://github.com/jaixmario/browserpick/issues",
+        )?;
         set_reg_sz(hkey, "DisplayIcon", &format!("{exe_str},0"))?;
         set_reg_sz(hkey, "InstallLocation", &dir_str)?;
         set_reg_sz(

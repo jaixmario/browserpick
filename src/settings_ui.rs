@@ -201,6 +201,12 @@ impl SettingsController {
 
                         <TextBlock Text="Domain Routing Rules ({})" Style="{{ThemeResource SubtitleTextBlockStyle}}" />
                         <StackPanel x:Name="RulesPanel" Spacing="6" />
+
+                        <Grid Margin="0,4,0,0">
+                            <HyperlinkButton Content="BrowserPick • by jaideep (@jaixmario)"
+                                             NavigateUri="https://github.com/jaixmario/browserpick"
+                                             FontSize="12" Padding="2,4" />
+                        </Grid>
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
@@ -247,7 +253,7 @@ impl SettingsController {
             btn.Click(move |_, _| {
                 let _ = Command::new(&exe)
                     .arg("--picker")
-                    .arg("https://example.com/welcome?ref=browserpick")
+                    .arg("https://github.com/jaixmario/browserpick")
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
@@ -493,7 +499,11 @@ impl SettingsController {
                         let me = self.clone();
                         let b_clone = browser.clone();
                         ob.Click(move |_, _| {
-                            if let Err(e) = launch_browser(&b_clone, "https://example.com", false) {
+                            if let Err(e) = launch_browser(
+                                &b_clone,
+                                "https://github.com/jaixmario/browserpick",
+                                false,
+                            ) {
                                 *me.toast_msg.lock().unwrap() = Some((e, true));
                                 let _ = me.render();
                             }

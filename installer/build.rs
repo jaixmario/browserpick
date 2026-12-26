@@ -5,7 +5,7 @@ use std::path::PathBuf;
 const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity
-    version="0.1.0.0"
+    version="0.1.2.0"
     processorArchitecture="*"
     name="BrowserPick.Setup"
     type="win32"
@@ -70,7 +70,11 @@ fn main() {
         res.set_manifest(MANIFEST);
         res.set("ProductName", "BrowserPick Setup");
         res.set("FileDescription", "BrowserPick Windows Installer");
-        res.set("CompanyName", "BrowserPick");
+        res.set("CompanyName", "jaideep (@jaixmario)");
+        res.set(
+            "LegalCopyright",
+            "Copyright (c) 2026 jaideep (https://github.com/jaixmario)",
+        );
         res.compile().expect("failed to compile setup resources");
     }
 }
