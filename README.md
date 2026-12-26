@@ -6,6 +6,7 @@
 
 Set BrowserPick as your Windows default browser so every link opened from chat apps, terminals, or shortcuts pops up a Windows 11 **Open with**–style chooser to pick the browser or profile you want.
 
+[![CI](https://github.com/jaixmario/browserpick/actions/workflows/ci.yml/badge.svg)](https://github.com/jaixmario/browserpick/actions/workflows/ci.yml)
 [![Windows 11](https://img.shields.io/badge/Windows-11%20%2F%20WinUI%203-0078D4?logo=windows&logoColor=white)](https://github.com/jaixmario/browserpick/releases)
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange?logo=rust)](https://www.rust-lang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)

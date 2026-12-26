@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-test:
+    name: Build, Lint & Test (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            installer
+
+      - name: Check formatting
+        shell: pwsh
+        run: |
+          cargo fmt --check
+          cargo fmt --manifest-path installer/Cargo.toml --check
+
+      - name: Run Clippy
+        shell: pwsh
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --manifest-path installer/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run tests & build release binaries
+        shell: pwsh
+        run: .\build-installer.ps1
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: browserpick-windows-x64
+          path: |
+            dist/browserpick.exe
+            dist/browserpick-setup.exe
+          if-no-files-found: error
+          retention-days: 14
