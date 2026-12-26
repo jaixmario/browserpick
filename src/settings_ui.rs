@@ -187,6 +187,10 @@ impl SettingsController {
                                     <ComboBoxItem Content="Light" />
                                 </ComboBox>
                                 <CheckBox x:Name="ProfilesCheck" Content="Show browser profiles when multiple exist" />
+                                <TextBlock Text="When unchecked, multi-profile browsers open like Windows system links (active window if open, else default)."
+                                           FontSize="12" Margin="28,-6,0,2"
+                                           Foreground="{{ThemeResource TextFillColorSecondaryBrush}}"
+                                           TextWrapping="Wrap" />
                                 <CheckBox x:Name="LegacyCheck" Content="Show legacy Internet Explorer" />
                                 <CheckBox x:Name="AutoCloseCheck" Content="Auto-close link picker when clicking outside" />
                             </StackPanel>
@@ -510,7 +514,7 @@ impl SettingsController {
                             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             BorderThickness="1" CornerRadius="8" Padding="14">
-                        <TextBlock Text="No automatic rules yet. Check 'Always use for &lt;domain&gt;' in the link picker to add one."
+                        <TextBlock Text="No automatic rules yet. Click 'Always' in the link picker to add one."
                                    TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </Border>

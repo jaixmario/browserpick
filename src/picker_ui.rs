@@ -125,14 +125,22 @@ where
 
     // Order browsers so last_used (if any) sits first under "Default browser"
     let mut ordered = browsers;
-    if let Some(last_id) = config.last_used_browser.as_deref()
-        && let Some(pos) = ordered
+    if let Some(last_id) = config.last_used_browser.as_deref() {
+        let last_base = last_id.split("::").next().unwrap_or(last_id);
+        let pos = ordered
             .iter()
             .position(|b| b.id.eq_ignore_ascii_case(last_id))
-        && pos > 0
-    {
-        let item = ordered.remove(pos);
-        ordered.insert(0, item);
+            .or_else(|| {
+                ordered
+                    .iter()
+                    .position(|b| b.base_id.eq_ignore_ascii_case(last_base))
+            });
+        if let Some(pos) = pos
+            && pos > 0
+        {
+            let item = ordered.remove(pos);
+            ordered.insert(0, item);
+        }
     }
 
     let title_text = if let Some(h) = &host {

@@ -28,9 +28,16 @@ pub struct CustomBrowser {
     pub extra_args: Vec<String>,
 }
 
+const CURRENT_CONFIG_VERSION: u32 = 3;
+
+fn deserialize_legacy_version() -> u32 {
+    0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
+    #[serde(default = "deserialize_legacy_version")]
     pub config_version: u32,
     pub theme: ThemeMode,
     pub show_legacy_browsers: bool,
@@ -45,7 +52,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            config_version: 2,
+            config_version: CURRENT_CONFIG_VERSION,
             theme: ThemeMode::System,
             show_legacy_browsers: false,
             show_profiles: true,
@@ -59,6 +66,16 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn from_json_str(contents: &str) -> Self {
+        let mut cfg = serde_json::from_str::<AppConfig>(contents).unwrap_or_default();
+        if cfg.config_version < CURRENT_CONFIG_VERSION {
+            // Enable native Windows 11 Open With popup light-dismiss on upgrade
+            cfg.auto_close_on_blur = true;
+            cfg.config_version = CURRENT_CONFIG_VERSION;
+        }
+        cfg
+    }
+
     pub fn config_path() -> PathBuf {
         if let Some(appdata) = std::env::var_os("APPDATA") {
             PathBuf::from(appdata)
@@ -75,16 +92,10 @@ impl AppConfig {
 
     pub fn load() -> Self {
         let path = Self::config_path();
-        let mut cfg = match fs::read_to_string(&path) {
-            Ok(contents) => serde_json::from_str::<AppConfig>(&contents).unwrap_or_default(),
+        match fs::read_to_string(&path) {
+            Ok(contents) => Self::from_json_str(&contents),
             Err(_) => Self::default(),
-        };
-        if cfg.config_version < 2 {
-            // Enable native Windows 11 Open With popup light-dismiss on upgrade
-            cfg.auto_close_on_blur = true;
-            cfg.config_version = 2;
         }
-        cfg
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -292,5 +303,20 @@ mod tests {
             normalize_target("example.com/docs"),
             Some("https://example.com/docs".to_string())
         );
+    }
+
+    #[test]
+    fn migrates_legacy_and_v2_config_auto_close_while_preserving_v3_opt_out() {
+        let legacy = AppConfig::from_json_str(r#"{"auto_close_on_blur": false}"#);
+        assert_eq!(legacy.config_version, CURRENT_CONFIG_VERSION);
+        assert!(legacy.auto_close_on_blur);
+
+        let v2 = AppConfig::from_json_str(r#"{"config_version": 2, "auto_close_on_blur": false}"#);
+        assert_eq!(v2.config_version, CURRENT_CONFIG_VERSION);
+        assert!(v2.auto_close_on_blur);
+
+        let v3 = AppConfig::from_json_str(r#"{"config_version": 3, "auto_close_on_blur": false}"#);
+        assert_eq!(v3.config_version, CURRENT_CONFIG_VERSION);
+        assert!(!v3.auto_close_on_blur);
     }
 }

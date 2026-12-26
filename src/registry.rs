@@ -521,6 +521,28 @@ pub fn parse_exe_from_command(cmd: &str) -> Option<String> {
     trimmed.split_whitespace().next().map(|s| s.to_string())
 }
 
+pub fn split_command_args(cmd: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+
+    for ch in cmd.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_whitespace() && !in_quotes => {
+                if !current.is_empty() {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            c => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        args.push(current);
+    }
+    args
+}
+
 pub fn get_registration_status(current_exe: &Path) -> RegistrationStatus {
     let reg_cap = read_string(
         HKEY_CURRENT_USER,
@@ -611,6 +633,13 @@ pub fn registry_views() -> [(HKEY, REG_SAM_FLAGS); 3] {
     ]
 }
 
+pub fn classes_views() -> [(HKEY, REG_SAM_FLAGS); 2] {
+    [
+        (HKEY_CURRENT_USER, KEY_READ),
+        (HKEY_LOCAL_MACHINE, KEY_READ | KEY_WOW64_64KEY),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -628,6 +657,31 @@ mod tests {
             Some(r"C:\Program Files\Internet Explorer\iexplore.exe".to_string())
         );
         assert_eq!(parse_exe_from_command("   "), None);
+    }
+
+    #[test]
+    fn splits_shell_command_templates() {
+        assert_eq!(
+            split_command_args(
+                r#""C:\Program Files\Google\Chrome\Application\chrome.exe" --single-argument %1"#
+            ),
+            vec![
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                "--single-argument",
+                "%1"
+            ]
+        );
+        assert_eq!(
+            split_command_args(
+                r#""C:\Program Files\Mozilla Firefox\firefox.exe" -osint -url "%1""#
+            ),
+            vec![
+                r"C:\Program Files\Mozilla Firefox\firefox.exe",
+                "-osint",
+                "-url",
+                "%1"
+            ]
+        );
     }
 
     #[test]

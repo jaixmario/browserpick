@@ -1,12 +1,15 @@
 use crate::config::AppConfig;
 use crate::registry::{
-    APP_KEY_NAME, enum_subkeys, expand_env_vars, parse_exe_from_command, read_string,
-    registry_views,
+    APP_KEY_NAME, PROG_ID, classes_views, enum_subkeys, expand_env_vars, parse_exe_from_command,
+    read_string, registry_views, split_command_args,
 };
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
+use windows_sys::Win32::System::Registry::{HKEY, REG_SAM_FLAGS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserEngine {
@@ -38,6 +41,7 @@ pub struct BrowserEntry {
     pub icon_index: i32,
     pub engine: BrowserEngine,
     pub profile: Option<BrowserProfile>,
+    pub system_url_args: Vec<String>,
     pub extra_args: Vec<String>,
     pub is_legacy: bool,
     pub source: String,
@@ -69,6 +73,49 @@ impl BrowserEntry {
             _ => "Private",
         }
     }
+}
+
+fn read_system_url_args(
+    root: HKEY,
+    base_key: &str,
+    sam: REG_SAM_FLAGS,
+    exe_key: &str,
+) -> Vec<String> {
+    let assoc_key = format!("{base_key}\\Capabilities\\URLAssociations");
+    for proto in ["https", "http"] {
+        let Some(prog_id) = read_string(root, &assoc_key, Some(proto), sam) else {
+            continue;
+        };
+        if prog_id.trim().is_empty() || prog_id.eq_ignore_ascii_case(PROG_ID) {
+            continue;
+        }
+        let class_cmd_key = format!("Software\\Classes\\{prog_id}\\shell\\open\\command");
+        for (c_root, c_sam) in classes_views() {
+            let Some(raw_cmd) = read_string(c_root, &class_cmd_key, None, c_sam) else {
+                continue;
+            };
+            let tokens = split_command_args(&raw_cmd);
+            let Some(cmd_exe) = tokens.first() else {
+                continue;
+            };
+            let resolved = PathBuf::from(expand_env_vars(cmd_exe));
+            if canonical_exe_key(&resolved) != exe_key {
+                continue;
+            }
+            let args: Vec<String> = tokens
+                .into_iter()
+                .skip(1)
+                .filter(|tok| !tok.is_empty() && tok != "%*")
+                .collect();
+            if args
+                .iter()
+                .any(|a| a.contains("%1") || a.contains("%L") || a.contains("%l"))
+            {
+                return args;
+            }
+        }
+    }
+    Vec::new()
 }
 
 fn canonical_exe_key(path: &Path) -> String {
@@ -247,45 +294,122 @@ fn gecko_profiles_ini(exe_path: &Path) -> Option<PathBuf> {
     }
 }
 
-fn detect_firefox_profiles(exe_path: &Path) -> Vec<BrowserProfile> {
-    let Some(ini_path) = gecko_profiles_ini(exe_path) else {
-        return Vec::new();
-    };
+struct GeckoProfileMeta {
+    name: String,
+    dir: Option<PathBuf>,
+}
+
+fn parse_firefox_profiles_ini(ini_path: &Path) -> Vec<GeckoProfileMeta> {
     let Ok(text) = fs::read_to_string(ini_path) else {
         return Vec::new();
     };
+    let base_dir = ini_path.parent();
 
     let mut profiles = Vec::new();
     let mut in_profile_section = false;
     let mut current_name: Option<String> = None;
+    let mut current_path: Option<String> = None;
+    let mut is_relative = true;
+
+    let flush = |profiles: &mut Vec<GeckoProfileMeta>,
+                 name: Option<String>,
+                 path: Option<String>,
+                 rel: bool| {
+        if let Some(n) = name {
+            let dir = path.and_then(|p| {
+                if rel {
+                    base_dir.map(|b| b.join(p.replace('/', "\\")))
+                } else {
+                    Some(PathBuf::from(p))
+                }
+            });
+            profiles.push(GeckoProfileMeta { name: n, dir });
+        }
+    };
 
     for raw_line in text.lines() {
         let line = raw_line.trim();
         if line.starts_with('[') && line.ends_with(']') {
-            if in_profile_section && let Some(name) = current_name.take() {
-                profiles.push(BrowserProfile {
-                    display_name: name.clone(),
-                    arg_value: name,
-                });
+            if in_profile_section {
+                flush(
+                    &mut profiles,
+                    current_name.take(),
+                    current_path.take(),
+                    is_relative,
+                );
             }
             let section = &line[1..line.len() - 1];
             in_profile_section = section.starts_with("Profile");
             current_name = None;
-        } else if in_profile_section && let Some(val) = line.strip_prefix("Name=") {
-            let v = val.trim();
-            if !v.is_empty() {
-                current_name = Some(v.to_string());
+            current_path = None;
+            is_relative = true;
+        } else if in_profile_section {
+            if let Some(val) = line.strip_prefix("Name=") {
+                let v = val.trim();
+                if !v.is_empty() {
+                    current_name = Some(v.to_string());
+                }
+            } else if let Some(val) = line.strip_prefix("Path=") {
+                let v = val.trim();
+                if !v.is_empty() {
+                    current_path = Some(v.to_string());
+                }
+            } else if let Some(val) = line.strip_prefix("IsRelative=") {
+                is_relative = val.trim() != "0";
             }
         }
     }
-    if in_profile_section && let Some(name) = current_name.take() {
-        profiles.push(BrowserProfile {
-            display_name: name.clone(),
-            arg_value: name,
-        });
+    if in_profile_section {
+        flush(&mut profiles, current_name, current_path, is_relative);
     }
 
     profiles
+}
+
+fn detect_firefox_profiles(exe_path: &Path) -> Vec<BrowserProfile> {
+    let Some(ini_path) = gecko_profiles_ini(exe_path) else {
+        return Vec::new();
+    };
+    parse_firefox_profiles_ini(&ini_path)
+        .into_iter()
+        .map(|p| BrowserProfile {
+            display_name: p.name.clone(),
+            arg_value: p.name,
+        })
+        .collect()
+}
+
+/// Checks `parent.lock` across Gecko profiles to find an actively running profile.
+fn detect_active_firefox_profile_from_ini(ini_path: &Path) -> Option<String> {
+    let mut best: Option<(SystemTime, String)> = None;
+    for meta in parse_firefox_profiles_ini(ini_path) {
+        let Some(dir) = meta.dir else {
+            continue;
+        };
+        let lock_path = dir.join("parent.lock");
+        if !lock_path.exists() {
+            continue;
+        }
+        let open_res = OpenOptions::new().read(true).share_mode(0).open(&lock_path);
+        let is_locked = matches!(
+            open_res,
+            Err(ref e) if matches!(e.raw_os_error(), Some(32 | 33))
+        );
+        if is_locked {
+            let mtime = fs::metadata(&lock_path)
+                .and_then(|m| m.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            if best.as_ref().is_none_or(|(t, _)| mtime >= *t) {
+                best = Some((mtime, meta.name));
+            }
+        }
+    }
+    best.map(|(_, name)| name)
+}
+
+fn detect_active_firefox_profile(exe_path: &Path) -> Option<String> {
+    let ini_path = gecko_profiles_ini(exe_path)?;
+    detect_active_firefox_profile_from_ini(&ini_path)
 }
 
 fn known_browser_candidates() -> Vec<(&'static str, String)> {
@@ -450,6 +574,7 @@ pub fn discover_browsers(config: &AppConfig, include_hidden: bool) -> Vec<Browse
             let (icon_path, icon_index) = parse_icon_spec(&icon_spec, &exe_path);
             let engine = detect_engine(&exe_path, &name);
             let is_legacy = engine == BrowserEngine::InternetExplorer;
+            let system_url_args = read_system_url_args(root, &base_key, sam, &exe_key);
 
             seen_exe_keys.insert(exe_key.clone());
             base_entries.push(BrowserEntry {
@@ -461,6 +586,7 @@ pub fn discover_browsers(config: &AppConfig, include_hidden: bool) -> Vec<Browse
                 icon_index,
                 engine,
                 profile: None,
+                system_url_args,
                 extra_args: Vec::new(),
                 is_legacy,
                 source: "Windows Registry".to_string(),
@@ -489,6 +615,7 @@ pub fn discover_browsers(config: &AppConfig, include_hidden: bool) -> Vec<Browse
             icon_index: 0,
             engine,
             profile: None,
+            system_url_args: Vec::new(),
             extra_args: Vec::new(),
             is_legacy: false,
             source: "Installed Path".to_string(),
@@ -516,6 +643,7 @@ pub fn discover_browsers(config: &AppConfig, include_hidden: bool) -> Vec<Browse
             icon_index: 0,
             engine,
             profile: None,
+            system_url_args: Vec::new(),
             extra_args: custom.extra_args.clone(),
             is_legacy: false,
             source: "Custom".to_string(),
@@ -570,14 +698,33 @@ pub fn discover_browsers(config: &AppConfig, include_hidden: bool) -> Vec<Browse
 
 pub fn find_browser_by_id<'a>(browsers: &'a [BrowserEntry], id: &str) -> Option<&'a BrowserEntry> {
     let target = id.to_ascii_lowercase();
+    let target_base = target.split("::").next().unwrap_or(&target);
     browsers
         .iter()
         .find(|b| b.id.to_ascii_lowercase() == target)
         .or_else(|| {
+            browsers.iter().find(|b| {
+                b.base_id.to_ascii_lowercase() == target_base
+                    && b.profile
+                        .as_ref()
+                        .is_some_and(|p| p.arg_value.eq_ignore_ascii_case("Default"))
+            })
+        })
+        .or_else(|| {
             browsers
                 .iter()
-                .find(|b| b.base_id.to_ascii_lowercase() == target)
+                .find(|b| b.base_id.to_ascii_lowercase() == target_base)
         })
+}
+
+fn substitute_url_placeholder(template: &str, target_url: &str) -> String {
+    if template == "%1" || template == "%L" || template == "%l" {
+        return target_url.to_string();
+    }
+    template
+        .replace("%1", target_url)
+        .replace("%L", target_url)
+        .replace("%l", target_url)
 }
 
 pub fn build_launch_args(
@@ -586,6 +733,39 @@ pub fn build_launch_args(
     private_mode: bool,
 ) -> Vec<String> {
     let mut args = browser.extra_args.clone();
+
+    // When no specific profile is chosen (e.g. "Show browser profiles" is unchecked) and
+    // private mode isn't requested, mirror Windows' default system URL handler so links open
+    // in the currently active profile window or fall back to the browser's default profile.
+    if browser.profile.is_none() && !private_mode && args.is_empty() {
+        if !browser.system_url_args.is_empty() {
+            return browser
+                .system_url_args
+                .iter()
+                .map(|a| substitute_url_placeholder(a, target_url))
+                .collect();
+        }
+        return match browser.engine {
+            BrowserEngine::Chrome
+            | BrowserEngine::Edge
+            | BrowserEngine::Brave
+            | BrowserEngine::Vivaldi
+            | BrowserEngine::ChromiumOther => {
+                vec!["--single-argument".to_string(), target_url.to_string()]
+            }
+            BrowserEngine::Firefox => {
+                vec![
+                    "-osint".to_string(),
+                    "-url".to_string(),
+                    target_url.to_string(),
+                ]
+            }
+            BrowserEngine::Opera
+            | BrowserEngine::Arc
+            | BrowserEngine::InternetExplorer
+            | BrowserEngine::Other => vec![target_url.to_string()],
+        };
+    }
 
     match browser.engine {
         BrowserEngine::Chrome
@@ -632,8 +812,22 @@ pub fn launch_browser(
     target_url: &str,
     private_mode: bool,
 ) -> Result<(), String> {
-    let args = build_launch_args(browser, target_url, private_mode);
-    Command::new(&browser.exe_path)
+    let effective = if browser.profile.is_none()
+        && browser.engine == BrowserEngine::Firefox
+        && let Some(active_name) = detect_active_firefox_profile(&browser.exe_path)
+    {
+        let mut b = browser.clone();
+        b.profile = Some(BrowserProfile {
+            display_name: active_name.clone(),
+            arg_value: active_name,
+        });
+        Some(b)
+    } else {
+        None
+    };
+    let target_browser = effective.as_ref().unwrap_or(browser);
+    let args = build_launch_args(target_browser, target_url, private_mode);
+    Command::new(&target_browser.exe_path)
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -669,6 +863,7 @@ mod tests {
                 display_name: p.to_string(),
                 arg_value: p.to_string(),
             }),
+            system_url_args: Vec::new(),
             extra_args: Vec::new(),
             is_legacy: false,
             source: "Test".to_string(),
@@ -687,6 +882,12 @@ mod tests {
             ]
         );
 
+        let chrome_sys = dummy_browser(BrowserEngine::Chrome, None);
+        assert_eq!(
+            build_launch_args(&chrome_sys, "https://rust-lang.org", false),
+            vec!["--single-argument", "https://rust-lang.org"]
+        );
+
         let edge = dummy_browser(BrowserEngine::Edge, None);
         assert_eq!(
             build_launch_args(&edge, "https://example.com", true),
@@ -702,6 +903,24 @@ mod tests {
             build_launch_args(&ff, "https://mozilla.org", false),
             vec!["-P", "Work", "-url", "https://mozilla.org"]
         );
+
+        let ff_sys = dummy_browser(BrowserEngine::Firefox, None);
+        assert_eq!(
+            build_launch_args(&ff_sys, "https://mozilla.org", false),
+            vec!["-osint", "-url", "https://mozilla.org"]
+        );
+    }
+
+    #[test]
+    fn finds_browser_across_profile_toggle_states() {
+        let mut base = dummy_browser(BrowserEngine::Chrome, None);
+        base.id = r"c:\chrome\chrome.exe".to_string();
+        base.base_id = r"c:\chrome\chrome.exe".to_string();
+
+        let entries = [base];
+        let matched = find_browser_by_id(&entries, r"c:\chrome\chrome.exe::Profile 1");
+        assert!(matched.is_some());
+        assert_eq!(matched.unwrap().id, r"c:\chrome\chrome.exe");
     }
 
     #[test]
@@ -712,5 +931,49 @@ mod tests {
             !list.is_empty(),
             "Expected at least one installed browser on Windows"
         );
+
+        let no_prof_cfg = AppConfig {
+            show_profiles: false,
+            ..Default::default()
+        };
+        let collapsed = discover_browsers(&no_prof_cfg, false);
+        assert!(!collapsed.is_empty());
+        assert!(collapsed.iter().all(|b| b.profile.is_none()));
+    }
+
+    #[test]
+    fn detects_active_locked_firefox_profile_and_ignores_unlocked() {
+        let base = std::env::temp_dir().join(format!("bp_ff_lock_test_{}", std::process::id()));
+        let p1_dir = base.join("Profiles").join("p1");
+        let p3_dir = base.join("Profiles").join("p3");
+        let _ = fs::create_dir_all(&p1_dir);
+        let _ = fs::create_dir_all(&p3_dir);
+        // Unlocked stale lock on p1
+        let _ = fs::write(p1_dir.join("parent.lock"), b"");
+        // Exclusively locked parent.lock on p3 simulating active Firefox process
+        let _guard = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(p3_dir.join("parent.lock"))
+            .expect("lock p3");
+
+        let ini = base.join("profiles.ini");
+        fs::write(
+            &ini,
+            "[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/p1\n\n[Profile2]\nName=Work3\nIsRelative=1\nPath=Profiles/p3\n",
+        )
+        .expect("write ini");
+
+        assert_eq!(
+            detect_active_firefox_profile_from_ini(&ini),
+            Some("Work3".to_string())
+        );
+
+        drop(_guard);
+        assert_eq!(detect_active_firefox_profile_from_ini(&ini), None);
+        let _ = fs::remove_dir_all(&base);
     }
 }

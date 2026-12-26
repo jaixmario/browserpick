@@ -113,7 +113,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows_sys::core::GUID as SysGUID;
 
 pub const PAYLOAD_EXE: &[u8] = include_bytes!("../../target/release/browserpick.exe");
-pub const APP_VERSION: &str = "0.1.0";
+pub const APP_VERSION: &str = "0.1.1";
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BrowserPick";
 const ERROR_SUCCESS_U32: u32 = 0;
 
